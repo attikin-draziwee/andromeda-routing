@@ -1,0 +1,68 @@
+name: Build Andromeda GeoSite
+on:
+  push:
+    branches: [main]
+    paths:
+      - ru-extra.txt
+      - build-geosite.py
+      - test_build_geosite.py
+      - .github/workflows/geosite.yml
+  schedule:
+    - cron: '10 20 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: andromeda-geosite
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Test merger
+        run: python3 -m unittest -v test_build_geosite
+      - name: Download verified upstream and build
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          upstream="$RUNNER_TEMP/andromeda-upstream"
+          mkdir -p "$upstream"
+          base="https://raw.githubusercontent.com/Loyalsoldier/v2ray-rules-dat/release"
+          curl -fSsL --proto '=https' --proto-redir '=https' --retry 2 --max-time 120 --max-filesize 67108864 "$base/geosite.dat" -o "$upstream/geosite.dat"
+          curl -fSsL --proto '=https' --proto-redir '=https' --retry 2 --max-time 30 --max-filesize 4096 "$base/geosite.dat.sha256sum" -o "$upstream/geosite.dat.sha256sum"
+          python3 build-geosite.py --base "$upstream/geosite.dat" --checksum "$upstream/geosite.dat.sha256sum" --list ru-extra.txt --out "$RUNNER_TEMP/andromeda-output"
+          (cd "$RUNNER_TEMP/andromeda-output" && sha256sum -c geosite.dat.sha256sum)
+      - name: Publish only validated data
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          publish="$RUNNER_TEMP/andromeda-publish"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin refs/heads/release >/dev/null; then
+            git fetch --no-tags origin refs/heads/release:refs/heads/release
+            git worktree add "$publish" release
+          else
+            rc=$?
+            test "$rc" -eq 2
+            git worktree add --detach "$publish" HEAD
+            git -C "$publish" switch --orphan release
+          fi
+          install -m 0644 "$RUNNER_TEMP/andromeda-output"/geosite.dat "$publish/geosite.dat"
+          install -m 0644 "$RUNNER_TEMP/andromeda-output"/geosite.dat.sha256sum "$publish/geosite.dat.sha256sum"
+          install -m 0644 "$RUNNER_TEMP/andromeda-output"/ru-extra.txt "$publish/ru-extra.txt"
+          git -C "$publish" add geosite.dat geosite.dat.sha256sum ru-extra.txt
+          if git -C "$publish" diff --cached --quiet; then
+            echo "No change; existing release retained"
+          else
+            git -C "$publish" commit -m "Update validated Andromeda GeoSite"
+            git -C "$publish" push origin HEAD:refs/heads/release
+          fi
