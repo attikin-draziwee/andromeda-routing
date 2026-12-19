@@ -10,6 +10,8 @@ CODE = "ANDROMEDA-RU-EXTRA"
 REQUIRED = {"CATEGORY-RU", "TLD-RU", "CATEGORY-ADS-ALL"}
 MAX_BASE = 64 * 1024 * 1024
 MAX_LIST = 65536
+KEYWORD_PREFIX = "keyword:"
+KEYWORD_MIN = 4
 LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
 
 def read_limited(path, limit):
@@ -78,6 +80,15 @@ def load_domains(raw):
         d = line.strip().lower()
         if not d or d.startswith("#"):
             continue
+        if d.startswith(KEYWORD_PREFIX):
+            keyword = d[len(KEYWORD_PREFIX):]
+            if (not KEYWORD_MIN <= len(keyword) <= 63
+                    or not LABEL.fullmatch(keyword)
+                    or not any("a" <= c <= "z" for c in keyword)):
+                raise ValueError("invalid keyword: use 4–63 ASCII letters, digits or hyphens, including a letter; no wildcard or dots")
+            if d not in result:
+                result.append(d)
+            continue
         if not d.isascii() or len(d) > 253:
             raise ValueError("invalid domain; IDN must use punycode")
         labels = d.split(".")
@@ -88,7 +99,7 @@ def load_domains(raw):
         if d not in result:
             result.append(d)
     if not 1 <= len(result) <= 1000:
-        raise ValueError("domain list must contain 1–1000 unique domains")
+        raise ValueError("rule list must contain 1–1000 unique domains or keywords")
     return sorted(result)
 
 def scan_database(data):
@@ -110,10 +121,15 @@ def scan_database(data):
 
 def category(domains):
     # Xray common/geodata/geodat.proto: Domain.type = 1, value = 2.
-    # Enum Domain (root-domain matching) = 2, not regex/plain text.
+    # Domain (root-domain matching) = 2; Substr (keyword) = 0.
+    # Preserve the exact encoding of all existing plain domain entries.
     entry = bfield(1, CODE.encode("ascii"))
     for d in domains:
-        domain = varint(1 << 3) + varint(2) + bfield(2, d.encode("ascii"))
+        if d.startswith(KEYWORD_PREFIX):
+            kind, value = 0, d[len(KEYWORD_PREFIX):]
+        else:
+            kind, value = 2, d
+        domain = varint(1 << 3) + varint(kind) + bfield(2, value.encode("ascii"))
         entry += bfield(2, domain)
     return bfield(1, entry)
 
@@ -150,7 +166,7 @@ def main():
     (out / "geosite.dat").write_bytes(merged)
     (out / "geosite.dat.sha256sum").write_text(hashlib.sha256(merged).hexdigest() + "  geosite.dat\n", encoding="ascii")
     (out / "ru-extra.txt").write_text("\n".join(domains) + "\n", encoding="ascii")
-    print(f"Verified {original_count} unchanged upstream categories; {CODE}: {len(domains)} domain(s)")
+    print(f"Verified {original_count} unchanged upstream categories; {CODE}: {len(domains)} rule(s)")
     for domain in domains:
         print(domain)
 

@@ -1,3 +1,7 @@
+# Обычные домены
 amocrm.ru
 stepik.org
 stepik.net
+
+# keyword
+keyword:stepik
