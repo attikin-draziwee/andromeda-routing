@@ -2,6 +2,8 @@
 amocrm.ru
 stepik.org
 stepik.net
+shultais.education
 
 # keyword
 keyword:stepik
+keyword:shultais
